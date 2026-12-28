@@ -1,6 +1,12 @@
 pipeline {
     agent any
 
+    environment {
+        IMAGE = 'mahamnoor/careerboost-frontend'
+        DEPLOYMENT = 'careerboost-frontend'
+        CONTAINER = 'careerboost-frontend'
+    }
+
     stages {
         stage('Checkout') {
             steps {
@@ -8,38 +14,42 @@ pipeline {
             }
         }
 
-        stage('Build and Deploy') {
+        stage('Build Image') {
             steps {
                 sh '''
-                    docker compose -f docker-compose-part2.yml up -d
+                    docker build -f frontend/Dockerfile \
+                    -t $IMAGE:$BUILD_NUMBER .
                 '''
             }
         }
 
-        stage('Verify Deployment') {
+        stage('Push Image') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-credentials',
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_PASS'
+                )]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login \
+                        -u "$DOCKER_USER" --password-stdin
+                        docker push $IMAGE:$BUILD_NUMBER
+                        docker logout
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
             steps {
                 sh '''
-                    docker compose -f docker-compose-part2.yml ps
+                    kubectl set image deployment/$DEPLOYMENT \
+                    $CONTAINER=$IMAGE:$BUILD_NUMBER
+
+                    kubectl rollout status deployment/$DEPLOYMENT \
+                    --timeout=180s
                 '''
             }
         }
-    }
-}
-post {
-    success {
-        emailext(
-            subject: "SUCCESS: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-            body: "CareerBoost Part II deployment succeeded.\nBuild: ${env.BUILD_URL}",
-            recipientProviders: [developers()],
-            to: '$DEFAULT_RECIPIENTS'
-        )
-    }
-    failure {
-        emailext(
-            subject: "FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-            body: "CareerBoost Part II deployment failed.\nBuild: ${env.BUILD_URL}",
-            recipientProviders: [developers()],
-            to: '$DEFAULT_RECIPIENTS'
-        )
     }
 }
